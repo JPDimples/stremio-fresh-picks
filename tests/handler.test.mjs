@@ -179,5 +179,59 @@ setNow(100 * DAY);
   console.log("404 ok");
 }
 
+// 9. Per-type genre: a genre rich for movies but absent for series
+// must not empty the series catalog. Swap in a URL-aware mock where
+// the movie pool is Sci-Fi heavy and the series pool has no Sci-Fi.
+{
+  const movieMetas = [];
+  for (let i = 0; i < 20; i++) {
+    movieMetas.push({
+      id: `tt2000${String(i).padStart(3, "0")}`,
+      type: "movie",
+      name: `Movie ${i}`,
+      poster: `https://example.com/m${i}.jpg`,
+      genres: ["Sci-Fi", "Action"],
+    });
+  }
+  const seriesMetas = [];
+  for (let i = 0; i < 20; i++) {
+    seriesMetas.push({
+      id: `tt3000${String(i).padStart(3, "0")}`,
+      type: "series",
+      name: `Series ${i}`,
+      poster: `https://example.com/s${i}.jpg`,
+      genres: ["Drama", "Crime"],
+    });
+  }
+  const savedFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => ({
+    ok: true,
+    json: async () => ({
+      metas: String(url).includes("/series/") ? seriesMetas : movieMetas,
+    }),
+  });
+  // Surprise mode, no genre list: movie should be Sci-Fi (or Action),
+  // series must be Drama or Crime — never Sci-Fi, never empty.
+  setNow(100 * DAY);
+  const m = await callJson("/manifest.json");
+  const movieName = m.catalogs[0].name;
+  const seriesName = m.catalogs[1].name;
+  assert.ok(
+    movieName === "Fresh Pick: Sci-Fi" || movieName === "Fresh Pick: Action",
+    `movie genre should be Sci-Fi or Action, got ${movieName}`
+  );
+  assert.ok(
+    seriesName === "Fresh Pick: Drama" || seriesName === "Fresh Pick: Crime",
+    `series genre should be Drama or Crime, got ${seriesName}`
+  );
+  const sc = await callJson("/catalog/series/fresh-pick.json");
+  assert.ok(sc.metas.length > 0, "series catalog must not be empty");
+  assert.ok(sc.metas.every((x) => !(x.genres || []).includes("Sci-Fi")));
+  const mc = await callJson("/catalog/movie/fresh-pick.json");
+  assert.ok(mc.metas.length > 0, "movie catalog must not be empty");
+  globalThis.fetch = savedFetch;
+  console.log("per-type genre ok —", movieName, "|", seriesName);
+}
+
 Date.now = realNow;
 console.log("ALL FRESH PICKS TESTS PASSED");

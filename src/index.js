@@ -90,20 +90,49 @@ function seededRandom(seed) {
   };
 }
 
-// The genre for this period: surprise mode picks one at random from
-// the pool; otherwise the pool is cycled in order, one genre per
-// period. An empty genre list means all genres.
-function currentGenre(config, period) {
-  const pool = config.genres.length ? config.genres : ALL_GENRES;
-  if (config.surprise) {
-    const rand = seededRandom(period * 2654435761);
-    return pool[Math.floor(rand() * pool.length)];
+// The genre for this period, picked from the genres that actually
+// have titles in this type's pool. Surprise mode picks one at random
+// from the eligible set; otherwise the eligible set is cycled in
+// order, one genre per period. The genre is picked per type (movies
+// and series get their own), because a genre can be rich for one
+// type and empty for the other (e.g. Sci-Fi has no series titles in
+// the pool) — picking one genre for both would leave one catalog
+// empty. An empty genre list means all genres; a user list that has
+// no titles in the pool falls back to the pool's own genres.
+function eligibleGenres(pool, config) {
+  const counts = new Map();
+  for (const meta of pool) {
+    for (const g of meta.genres || []) {
+      counts.set(g, (counts.get(g) || 0) + 1);
+    }
   }
-  return pool[period % pool.length];
+  if (config.genres.length) {
+    const picked = config.genres.filter((g) => counts.has(g));
+    if (picked.length) return picked;
+  }
+  return [...counts.entries()]
+    .filter(([, n]) => n >= 3)
+    .map(([g]) => g)
+    .sort();
 }
 
-function buildManifest(config, period) {
-  const genre = currentGenre(config, period);
+function genreForType(pool, config, period) {
+  const eligible = eligibleGenres(pool, config);
+  if (!eligible.length) return null;
+  if (config.surprise) {
+    const rand = seededRandom(period * 2654435761);
+    return eligible[Math.floor(rand() * eligible.length)];
+  }
+  return eligible[period % eligible.length];
+}
+
+async function buildManifest(config, period) {
+  const [moviePool, seriesPool] = await Promise.all([
+    fetchPool("movie"),
+    fetchPool("series"),
+  ]);
+  const movieGenre = genreForType(moviePool, config, period) || "Drama";
+  const seriesGenre = genreForType(seriesPool, config, period) || "Drama";
   return {
     id: "community.fresh-picks",
     version: VERSION,
@@ -118,13 +147,13 @@ function buildManifest(config, period) {
       {
         type: "movie",
         id: "fresh-pick",
-        name: `Fresh Pick: ${genre}`,
+        name: `Fresh Pick: ${movieGenre}`,
         extra: [{ name: "skip" }],
       },
       {
         type: "series",
         id: "fresh-pick",
-        name: `Fresh Pick: ${genre}`,
+        name: `Fresh Pick: ${seriesGenre}`,
         extra: [{ name: "skip" }],
       },
     ],
@@ -332,7 +361,7 @@ export default {
     const path = stripConfigSegment(url.pathname);
     const period = periodFor(config.interval);
 
-    if (path === "/manifest.json") return json(buildManifest(config, period));
+    if (path === "/manifest.json") return json(await buildManifest(config, period));
 
     if (path === "/configure") {
       if (
@@ -363,8 +392,9 @@ export default {
         const m = cm[2].match(/^skip=(\d+)$/);
         if (m) skip = parseInt(m[1], 10);
       }
-      const genre = currentGenre(config, period);
       const pool = await fetchPool(type);
+      const genre = genreForType(pool, config, period);
+      if (!genre) return json({ metas: [] });
       return json(buildCatalog(pool, genre, period, skip));
     }
 
