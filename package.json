@@ -1,0 +1,1 @@
+{"name":"fresh-picks","private":true,"scripts":{"deploy":"wrangler deploy","dev":"wrangler dev","test":"node tests/handler.test.mjs"},"type":"module"}
